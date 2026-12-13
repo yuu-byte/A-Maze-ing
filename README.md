@@ -1,4 +1,4 @@
-*This project has been created as part of the 42 curriculum by yuu-byte.*
+*This project has been created as part of the 42 curriculum by mterada, yuito.*
 
 ## Description
 
@@ -76,7 +76,7 @@ print(maze.solution)    # N、E、S、W で表した最短経路
 
 ### 役割と進め方
 
-- 提出者は冒頭のログイン名を基に記載しています。提出時の役割とレビューの記録は、実際のチーム構成に合わせて記載してください。
+- 提出時の役割とレビューの記録は、実際のチーム構成に合わせて記載してください。
 - 当初は生成、保存、表示の順に進める計画でした。課題のループ付き迷路の制約に合わせて、保存の前に行き止まりと 3×3 領域の検証を追加しました。
 - 生成を表示やファイル入出力から分けたことで、迷路の構造を単独で検証できました。今後の改善点は、行き止まりをさらに減らせる「42」の配置を検討することです。
 - 開発と検証には Python、Git、Make、flake8、mypy、PyPA build を使いました。
