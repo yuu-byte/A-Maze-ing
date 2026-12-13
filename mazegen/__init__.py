@@ -5,17 +5,22 @@ from random import Random
 from typing import Iterator
 
 Point = tuple[int, int]
+NORTH, EAST, SOUTH, WEST = 1, 2, 4, 8
+ALL_WALLS = NORTH | EAST | SOUTH | WEST
+
+# x の変化量、y の変化量、経路の文字、自分の壁、隣の壁
 DIRECTIONS = (
-    (0, -1, "N", 1, 4),
-    (1, 0, "E", 2, 8),
-    (0, 1, "S", 4, 1),
-    (-1, 0, "W", 8, 2),
+    (0, -1, "N", NORTH, SOUTH),
+    (1, 0, "E", EAST, WEST),
+    (0, 1, "S", SOUTH, NORTH),
+    (-1, 0, "W", WEST, EAST),
 )
-ALL_WALLS = 15
+
+# 課題書の表示例と同じ形。# は四方を閉じるマス、. は通路。
 PATTERN = (
-    "#.#.###",
-    "#.#...#",
-    "###.#.#",
+    "#...###",
+    "#.....#",
+    "###.###",
     "..#.#..",
     "..#.###",
 )
@@ -79,6 +84,12 @@ class MazeGenerator:
                 (0, 0), (0, self.height - 1),
                 (self.width - 1, 0), (self.width - 1, self.height - 1),
             })
+        # 中央に置ければ、他の候補を全て並べる必要はない。
+        center = (last_col // 2, last_row // 2)
+        if last_col >= 2 and last_row >= 2:
+            cells = self._pattern_at(*center)
+            if cells.isdisjoint(protected):
+                return cells
         # 42 の周囲を一周できる位置を優先し、狭い盤面では端も試す。
         origins = sorted(
             ((x, y) for y in range(last_row + 1) for x in range(last_col + 1)),
@@ -88,18 +99,22 @@ class MazeGenerator:
             ),
         )
         for left, top in origins:
-            cells = frozenset(
-                (left + x, top + y)
-                for y, row in enumerate(PATTERN)
-                for x, mark in enumerate(row)
-                if mark == "#"
-            )
+            cells = self._pattern_at(left, top)
             if not cells.isdisjoint(protected):
                 continue
             has_margin = 0 < left < last_col and 0 < top < last_row
             if has_margin or self._pattern_fits(cells):
                 return cells
         return frozenset()
+
+    def _pattern_at(self, left: int, top: int) -> frozenset[Point]:
+        """図形の左上を (left, top) に合わせ、閉鎖マスの座標を返す。"""
+        return frozenset(
+            (left + x, top + y)
+            for y, row in enumerate(PATTERN)
+            for x, mark in enumerate(row)
+            if mark == "#"
+        )
 
     def _pattern_fits(self, blocked: frozenset[Point]) -> bool:
         """端に寄せた 42 が通路を分断しないか、壁を開ける前に調べる。"""
@@ -136,12 +151,14 @@ class MazeGenerator:
             if self._inside(neighbor) and neighbor not in self.pattern:
                 yield neighbor, letter, wall, opposite
 
-    def _carve(self, point: Point, neighbor: Point, a: int, b: int) -> None:
+    def _carve(
+        self, point: Point, neighbor: Point, wall: int, opposite: int
+    ) -> None:
         """共有する壁を両側のマスから同時に取り除く。"""
         x, y = point
         nx, ny = neighbor
-        self.grid[y][x] &= ~a
-        self.grid[ny][nx] &= ~b
+        self.grid[y][x] &= ~wall
+        self.grid[ny][nx] &= ~opposite
 
     def _make_tree(self) -> None:
         """スタックを使ったランダムな深さ優先探索で通路を作る。"""
@@ -150,46 +167,56 @@ class MazeGenerator:
         while stack:
             point = stack[-1]
             choices = [
-                (other, a, b)
-                for other, _, a, b in self._neighbors(point)
+                (other, wall, opposite)
+                for other, _, wall, opposite in self._neighbors(point)
                 if other not in visited
             ]
             if not choices:
                 stack.pop()
                 continue
             # 未訪問マスへの壁だけ開けると、ループはできない。
-            other, a, b = self._random.choice(choices)
-            self._carve(point, other, a, b)
+            other, wall, opposite = self._random.choice(choices)
+            self._carve(point, other, wall, opposite)
             visited.add(other)
             stack.append(other)
 
-    def _opens_square(self, point: Point, other: Point) -> bool:
-        """共有壁を開けると内部に壁のない 3×3 ができるか調べる。"""
-        x, y = point
-        nx, ny = other
-        # 変化し得るのは、開けた壁の両側を含む 3×3 だけ。
-        first_col = max(0, max(x, nx) - 2)
-        last_col = min(x, nx, self.width - 3)
-        for left in range(first_col, last_col + 1):
-            for top in range(
-                max(0, max(y, ny) - 2), min(y, ny, self.height - 3) + 1
-            ):
-                if all(
-                    (
-                        col == left + 2
-                        or not self.grid[row][col] & 2
-                    ) and (
-                        row == top + 2
-                        or not self.grid[row][col] & 4
-                    )
-                    for row in range(top, top + 3)
-                    for col in range(left, left + 3)
-                ):
+    def _is_empty_3x3(self, left: int, top: int) -> bool:
+        """3×3 の中に東向き6枚、南向き6枚の壁が1枚もないか調べる。"""
+        for y in range(top, top + 3):
+            for x in range(left, left + 3):
+                walls = self.grid[y][x]
+                if x < left + 2 and walls & EAST:
+                    return False
+                if y < top + 2 and walls & SOUTH:
+                    return False
+        return True
+
+    def _creates_open_area(self, x: int, y: int) -> bool:
+        """壁を開けたマスを含む 3×3 だけ調べる。"""
+        for top in range(max(0, y - 2), min(y, self.height - 3) + 1):
+            for left in range(max(0, x - 2), min(x, self.width - 3) + 1):
+                if self._is_empty_3x3(left, top):
                     return True
         return False
 
-    def _add_loops(self) -> tuple[int, int]:
-        """行き止まりを優先して壁を開け、ループ数と行き止まり数を返す。"""
+    def _add_loop(self, point: Point) -> bool:
+        """壁を1枚開ける。広すぎる空間ができたら元に戻して別の壁を試す。"""
+        x, y = point
+        choices = list(self._neighbors(point))
+        self._random.shuffle(choices)
+        for neighbor, _, wall, opposite in choices:
+            if not self.grid[y][x] & wall:
+                continue
+            self._carve(point, neighbor, wall, opposite)
+            if not self._creates_open_area(x, y):
+                return True
+            nx, ny = neighbor
+            self.grid[y][x] |= wall
+            self.grid[ny][nx] |= opposite
+        return False
+
+    def _make_playable(self) -> bool:
+        """行き止まりを減らし、独立したループを2つ以上作る。"""
         cells = [
             (x, y)
             for y in range(self.height)
@@ -198,30 +225,20 @@ class MazeGenerator:
         ]
         self._random.shuffle(cells)
         loops = 0
-        # 壁が3枚あるマスは行き止まり。先にその出口を増やす。
-        for dead_ends_only in (True, False):
-            if not dead_ends_only and loops >= 2:
+        # 壁が3枚あるマスには出口が1つしかない。
+        for x, y in cells:
+            if self.grid[y][x].bit_count() == 3 and self._add_loop((x, y)):
+                loops += 1
+
+        # 小さい迷路では、行き止まり以外の壁も開ける必要がある。
+        for point in cells:
+            if loops >= 2:
                 break
-            for x, y in cells:
-                if dead_ends_only and self.grid[y][x].bit_count() != 3:
-                    continue
-                choices = list(self._neighbors((x, y)))
-                self._random.shuffle(choices)
-                for (nx, ny), _, a, b in choices:
-                    if not self.grid[y][x] & a:
-                        continue
-                    self._carve((x, y), (nx, ny), a, b)
-                    if self._opens_square((x, y), (nx, ny)):
-                        self.grid[y][x] |= a
-                        self.grid[ny][nx] |= b
-                        continue
-                    # 全マスがつながっているので、壁1枚で1ループ増える。
-                    loops += 1
-                    if dead_ends_only or loops >= 2:
-                        break
-                if not dead_ends_only and loops >= 2:
-                    break
-        return loops, sum(self.grid[y][x].bit_count() == 3 for x, y in cells)
+            if self._add_loop(point):
+                loops += 1
+
+        dead_ends = sum(self.grid[y][x].bit_count() == 3 for x, y in cells)
+        return loops >= 2 and dead_ends <= 2
 
     def _shortest_path(self) -> str:
         """幅優先探索で見つかった最短経路を方角の文字列で返す。"""
@@ -250,23 +267,13 @@ class MazeGenerator:
     def generate(self) -> None:
         """新しい迷路を生成し、grid と solution を更新する。"""
         previous_grid = self.grid
-        best_grid = None
-        fewest_dead_ends = 3
-        # 非完全迷路は、行き止まりの少ない盤面を得るために作り直せる。
-        for _ in range(1 if self.perfect else 20):
+        # ループ追加で条件を満たせない場合だけ、別の木でやり直す。
+        for _ in range(20):
             self.grid = [[ALL_WALLS] * self.width for _ in range(self.height)]
             self._make_tree()
-            if self.perfect:
-                best_grid = self.grid
-                break
-            loops, dead_ends = self._add_loops()
-            if loops >= 2 and dead_ends < fewest_dead_ends:
-                best_grid = self.grid
-                fewest_dead_ends = dead_ends
-                if dead_ends == 0:
-                    break
-        if best_grid is None:
-            self.grid = previous_grid
-            raise ValueError("指定のサイズで遊べる迷路を生成できませんでした。")
-        self.grid = best_grid
-        self.solution = self._shortest_path()
+            if not self.perfect and not self._make_playable():
+                continue
+            self.solution = self._shortest_path()
+            return
+        self.grid = previous_grid
+        raise ValueError("指定のサイズで遊べる迷路を生成できませんでした。")

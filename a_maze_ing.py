@@ -2,10 +2,11 @@
 
 import argparse
 from pathlib import Path
+from shutil import get_terminal_size
 import sys
 from tempfile import NamedTemporaryFile
 
-from mazegen import DIRECTIONS, MazeGenerator, Point
+from mazegen import DIRECTIONS, EAST, NORTH, SOUTH, WEST, MazeGenerator, Point
 
 REQUIRED_KEYS = {"WIDTH", "HEIGHT", "ENTRY", "EXIT", "OUTPUT_FILE", "PERFECT"}
 COLORS = ("", "\033[36m", "\033[33m", "\033[35m")
@@ -88,45 +89,53 @@ def save_maze(maze: MazeGenerator, output: Path) -> None:
             temporary.unlink(missing_ok=True)
 
 
-def render(maze: MazeGenerator, show_path: bool, color: str) -> str:
-    """壁、42、出入口、任意の最短経路を ASCII で描く。"""
-    width, height = maze.width, maze.height
-    # マスの中心は奇数行・4列ごと。壁とは別の座標に文字を描く。
-    canvas = [[" "] * (4 * width + 1) for _ in range(2 * height + 1)]
+def draw_walls(maze: MazeGenerator) -> list[list[str]]:
+    """マスの中心を奇数行・奇数列に置き、その上下左右に壁を描く。"""
+    canvas = [
+        [" "] * (2 * maze.width + 1) for _ in range(2 * maze.height + 1)
+    ]
     for y, row in enumerate(maze.grid):
         for x, walls in enumerate(row):
-            left, top = 4 * x, 2 * y
-            if walls & 1:
-                canvas[top][left:left + 5] = "+---+"
-            if walls & 8:
-                canvas[top + 1][left] = "|"
-            if x == width - 1:
-                canvas[top + 1][left + 4] = "|"
-            if y == height - 1:
-                canvas[top + 2][left:left + 5] = "+---+"
-    # 横壁がない交点でも、上下の縦壁が途切れないようにつなぐ。
-    for top in range(2, 2 * height, 2):
-        for left in range(0, 4 * width + 1, 4):
-            if canvas[top][left] == " " and (
-                canvas[top - 1][left] == "|" or canvas[top + 1][left] == "|"
-            ):
-                canvas[top][left] = "+"
+            col, line = 2 * x + 1, 2 * y + 1
+            if walls & NORTH:
+                canvas[line - 1][col - 1:col + 2] = "+-+"
+            if walls & SOUTH:
+                canvas[line + 1][col - 1:col + 2] = "+-+"
+            if walls & WEST:
+                canvas[line - 1][col - 1] = "+"
+                canvas[line][col - 1] = "|"
+                canvas[line + 1][col - 1] = "+"
+            if walls & EAST:
+                canvas[line - 1][col + 1] = "+"
+                canvas[line][col + 1] = "|"
+                canvas[line + 1][col + 1] = "+"
+    return canvas
+
+
+def draw_path(maze: MazeGenerator, canvas: list[list[str]]) -> None:
+    """1歩ごとに、壁の開口と次のマスの中心に点を打つ。"""
+    steps = {letter: (dx, dy) for dx, dy, letter, _, _ in DIRECTIONS}
+    x, y = maze.entry
+    col, line = 2 * x + 1, 2 * y + 1
+    for step in maze.solution:
+        dx, dy = steps[step]
+        canvas[line + dy][col + dx] = "."
+        col += 2 * dx
+        line += 2 * dy
+        canvas[line][col] = "."
+
+
+def render(maze: MazeGenerator, show_path: bool, color: str) -> str:
+    """壁に 42、最短経路、出入口を重ねて表示用の文字列を返す。"""
+    canvas = draw_walls(maze)
+    # 閉鎖マスは壁まで塗り、隣り合う # がつながるようにする。
     for x, y in maze.pattern:
-        canvas[2 * y + 1][4 * x + 1:4 * x + 4] = "###"
-
+        for row in range(2 * y, 2 * y + 3):
+            canvas[row][2 * x:2 * x + 3] = "###"
     if show_path:
-        steps = {letter: (dx, dy) for dx, dy, letter, _, _ in DIRECTIONS}
-        x, y = maze.entry
-        for step in maze.solution:
-            dx, dy = steps[step]
-            # 隣のマスの中心まで、壁の開口も含めて経路をつなぐ。
-            distance = 4 if dx else 2
-            for offset in range(1, distance + 1):
-                canvas[2 * y + 1 + dy * offset][4 * x + 2 + dx * offset] = "."
-            x, y = x + dx, y + dy
-
+        draw_path(maze, canvas)
     for (x, y), marker in ((maze.entry, "S"), (maze.exit, "E")):
-        canvas[2 * y + 1][4 * x + 2] = marker
+        canvas[2 * y + 1][2 * x + 1] = marker
     if color:
         for line in canvas:
             for index, char in enumerate(line):
@@ -135,10 +144,28 @@ def render(maze: MazeGenerator, show_path: bool, color: str) -> str:
     return "\n".join("".join(line) for line in canvas)
 
 
+def read_command() -> str:
+    """有効な操作を1つ読み取る。入力が終わったら終了する。"""
+    while True:
+        try:
+            choice = input("[R] 再生成  [P] 経路  [C] 壁の色  [Q] 終了 > ")
+        except EOFError:
+            return "q"
+        choice = choice.strip().lower()
+        if choice in ("r", "p", "c", "q"):
+            return choice
+        print("R、P、C、Q のいずれかを入力してください。")
+
+
 def run(maze: MazeGenerator, output: Path) -> None:
-    """生成・保存・表示の後、入力に応じて表示や迷路を更新する。"""
+    """生成時だけ保存し、経路と色の変更時は同じ迷路を描き直す。"""
     if not maze.pattern:
         print("警告: 42 を配置できる領域がないため省略します。", file=sys.stderr)
+    columns = 2 * maze.width + 1
+    if sys.stdout.isatty() and columns > get_terminal_size().columns:
+        print(f"警告: 迷路全体の表示には端末の幅が {columns} 列必要です。",
+              file=sys.stderr)
+
     maze.generate()
     save_maze(maze, output)
     show_path = False
@@ -146,25 +173,16 @@ def run(maze: MazeGenerator, output: Path) -> None:
     while True:
         print(render(maze, show_path, COLORS[color_index]))
         print("S: 入口  E: 出口  #: 42  .: 最短経路")
-        while True:
-            try:
-                choice = input("[R] 再生成  [P] 経路  [C] 壁の色  [Q] 終了 > ")
-            except EOFError:
-                return
-            choice = choice.strip().lower()
-            if choice == "q":
-                return
-            if choice == "r":
-                maze.generate()
-                save_maze(maze, output)
-                break
-            if choice == "p":
-                show_path = not show_path
-                break
-            if choice == "c":
-                color_index = (color_index + 1) % len(COLORS)
-                break
-            print("R、P、C、Q のいずれかを入力してください。")
+        choice = read_command()
+        if choice == "q":
+            return
+        if choice == "r":
+            maze.generate()
+            save_maze(maze, output)
+        elif choice == "p":
+            show_path = not show_path
+        elif choice == "c":
+            color_index = (color_index + 1) % len(COLORS)
 
 
 def main() -> int:
