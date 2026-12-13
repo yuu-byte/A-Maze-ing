@@ -1,0 +1,8 @@
+# 座標の原点は左上。SEED を外すと起動ごとに異なる迷路になる。
+WIDTH=20
+HEIGHT=15
+ENTRY=0,0
+EXIT=19,14
+OUTPUT_FILE=maze.txt
+PERFECT=False
+SEED=42
