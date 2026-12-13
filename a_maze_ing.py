@@ -9,7 +9,7 @@ from tempfile import NamedTemporaryFile
 from mazegen import DIRECTIONS, EAST, NORTH, SOUTH, WEST, MazeGenerator, Point
 
 REQUIRED_KEYS = {"WIDTH", "HEIGHT", "ENTRY", "EXIT", "OUTPUT_FILE", "PERFECT"}
-COLORS = ("", "\033[36m", "\033[33m", "\033[35m")
+WALL_COLORS = (106, 107, 104)  # ANSI 背景色（水色、白、青）
 
 
 def read_config(path: Path) -> tuple[MazeGenerator, Path]:
@@ -125,8 +125,8 @@ def draw_path(maze: MazeGenerator, canvas: list[list[str]]) -> None:
         canvas[line][col] = "."
 
 
-def render(maze: MazeGenerator, show_path: bool, color: str) -> str:
-    """壁に 42、最短経路、出入口を重ねて表示用の文字列を返す。"""
+def render(maze: MazeGenerator, show_path: bool) -> str:
+    """壁に 42、最短経路、出入口を重ねて ASCII の盤面を返す。"""
     canvas = draw_walls(maze)
     # 閉鎖マスは壁まで塗り、隣り合う # がつながるようにする。
     for x, y in maze.pattern:
@@ -136,19 +136,48 @@ def render(maze: MazeGenerator, show_path: bool, color: str) -> str:
         draw_path(maze, canvas)
     for (x, y), marker in ((maze.entry, "S"), (maze.exit, "E")):
         canvas[2 * y + 1][2 * x + 1] = marker
-    if color:
-        for line in canvas:
-            for index, char in enumerate(line):
-                if char in "+-|":
-                    line[index] = f"{color}{char}\033[0m"
     return "\n".join("".join(line) for line in canvas)
+
+
+def colorize(board: str, wall_color: int, width: int) -> str:
+    """盤面の各記号を、背景色を付けた幅 1 列または 2 列の表示に変える。"""
+    space = " " * width
+    wall = f"\033[{wall_color}m{space}"
+    tiles = str.maketrans({
+        "+": wall, "-": wall, "|": wall,
+        " ": f"\033[40m{space}",
+        "#": f"\033[105m{space}",
+        "S": "\033[30;102m" + "S".ljust(width),
+        "E": "\033[30;101m" + "E".ljust(width),
+        ".": "\033[30;103m" + ".".ljust(width),
+        "\n": "\033[0m\n",
+    })
+    return board.translate(tiles) + "\033[0m"
+
+
+def display(maze: MazeGenerator, show_path: bool, wall_color: int) -> None:
+    """端末では同じ位置に再描画し、リダイレクト時は ASCII のまま出力する。"""
+    board = render(maze, show_path)
+    if sys.stdout.isatty():
+        columns = get_terminal_size().columns
+        minimum = 2 * maze.width + 1
+        # 端末の文字は縦長なので、余裕があれば横 2 列で正方形に近づける。
+        width = 2 if columns >= 2 * minimum else 1
+        board = colorize(board, wall_color, width)
+        print("\033[2J\033[H", end="", flush=True)
+        if columns < minimum:
+            print(f"警告: 迷路の表示には横 {minimum} 列が必要です。", file=sys.stderr)
+    if not maze.pattern:
+        print("警告: 42 を配置できる領域がないため省略します。", file=sys.stderr)
+    print(board)
+    print("S 入口  E 出口  . 最短経路  42 閉鎖マス")
 
 
 def read_command() -> str:
     """有効な操作を1つ読み取る。入力が終わったら終了する。"""
     while True:
         try:
-            choice = input("[R] 再生成  [P] 経路  [C] 壁の色  [Q] 終了 > ")
+            choice = input("[R]再生成 [P]経路 [C]壁色 [Q]終了 > ")
         except EOFError:
             return "q"
         choice = choice.strip().lower()
@@ -159,20 +188,12 @@ def read_command() -> str:
 
 def run(maze: MazeGenerator, output: Path) -> None:
     """生成時だけ保存し、経路と色の変更時は同じ迷路を描き直す。"""
-    if not maze.pattern:
-        print("警告: 42 を配置できる領域がないため省略します。", file=sys.stderr)
-    columns = 2 * maze.width + 1
-    if sys.stdout.isatty() and columns > get_terminal_size().columns:
-        print(f"警告: 迷路全体の表示には端末の幅が {columns} 列必要です。",
-              file=sys.stderr)
-
     maze.generate()
     save_maze(maze, output)
     show_path = False
     color_index = 0
     while True:
-        print(render(maze, show_path, COLORS[color_index]))
-        print("S: 入口  E: 出口  #: 42  .: 最短経路")
+        display(maze, show_path, WALL_COLORS[color_index])
         choice = read_command()
         if choice == "q":
             return
@@ -182,7 +203,7 @@ def run(maze: MazeGenerator, output: Path) -> None:
         elif choice == "p":
             show_path = not show_path
         elif choice == "c":
-            color_index = (color_index + 1) % len(COLORS)
+            color_index = (color_index + 1) % len(WALL_COLORS)
 
 
 def main() -> int:
