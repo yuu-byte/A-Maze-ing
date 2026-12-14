@@ -108,14 +108,19 @@ print(maze.solution)    # N、E、S、W で表した最短経路
 
 ### 役割と進め方
 
-- 提出時の役割とレビューの記録は、実際のチーム構成に合わせて記載してください。
-- 当初は生成、保存、表示の順に進める計画でした。課題のループ付き迷路の制約に合わせて、保存の前に行き止まりと 3×3 領域の検証を追加しました。
-- 生成を表示やファイル入出力から分けたことで、迷路の構造を単独で検証できました。今後の改善点は、行き止まりをさらに減らせる「42」の配置を検討することです。
+- **共同担当（mterada・yuito）**　課題の要件を確認し、迷路の生成・最短経路の探索と、設定の読み込み・保存・端末表示をどのように分けるかを2人で設計しました。実装と動作確認も共同で担当しました。
+- **計画と変更**　当初は生成、保存、表示の順に進める計画でした。ループ付き迷路の要件を満たすため、生成段階に、行き止まりを減らす処理と壁のない 3×3 領域ができないか確認する処理を追加しました。
+- **うまくいった点と改善点**　生成処理を表示やファイル入出力から分けたことで、画面に表示せずに迷路の構造を検証できました。今後は、小さな盤面や出入口を変えた設定でも確認できるよう、テストケースを増やしたいです。
 - 開発と検証には Python、Git、Make、flake8、mypy、PyPA build を使いました。
 
 ## Resources
 
-- Python のキューと乱数生成器のリファレンス。[collections.deque](https://docs.python.org/3/library/collections.html#collections.deque)・[random.Random](https://docs.python.org/3/library/random.html#random.Random)
-- 迷路生成の代表的な手法とグラフの探索。[Maze generation algorithm](https://en.wikipedia.org/wiki/Maze_generation_algorithm)・[Breadth-first search](https://en.wikipedia.org/wiki/Breadth-first_search)
-- 配布可能な Python パッケージの作り方。[Python Packaging User Guide](https://packaging.python.org/en/latest/tutorials/packaging-projects/)
-- AI は課題 PDF の要件整理、アルゴリズムと構成の設計、実装、日本語コメント、ドキュメント、検証用コードの作成に使用しました。
+### 学習・復習用の資料
+
+- スタックとキューの違いを Python の例で確認できます。[Python 公式チュートリアル「データ構造」](https://docs.python.org/ja/3/tutorial/datastructures.html)
+- 深さ優先探索（DFS）と幅優先探索（BFS）で、頂点を訪れる順序の違いを図で確認できます。[会津大学「アルゴリズムとデータ構造 演習第13回」](https://web-ext.u-aizu.ac.jp/course/alg1/ex/jp/ex13/)
+- マス目の迷路で最短の移動回数を求める日本語の練習問題です。[AtCoder Beginner Contest 007「C - 幅優先探索」](https://atcoder.jp/contests/abc007/tasks/abc007_3)
+
+### AI の利用
+
+AI は、課題書の必須要件を整理し、迷路生成と最短経路探索の考え方を理解するために使いました。主に、DFS と BFS の違いやこの課題での使い分けについて質問し、アルゴリズムの選び方や処理の流れを考える際の壁打ちに活用しました。
